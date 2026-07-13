@@ -1,0 +1,1 @@
+DATABASE_URL="postgresql://reviewer.mzgszwbcxikxwlvofqbp:India19471950@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres"

@@ -1,5 +1,4 @@
-# %% [markdown]
-# # build_crosswalk.py -- ONE-TIME crosswalk builder
+# build_crosswalk.py -- one-time crosswalk builder
 #
 # Design principle: fuzzy matching NEVER runs in production. This script uses
 # exact + fuzzy matching only to PROPOSE mappings from each source system's
@@ -21,9 +20,7 @@
 # Re-run this script only when a source adds new countries; the diff of the
 # crosswalk CSV in version control is the audit trail.
 
-# %% ---------------------------------------------------------------
 # Setup
-# ------------------------------------------------------------------
 import re
 from pathlib import Path
 
@@ -56,9 +53,7 @@ for col in ("LABEL EN", "LABEL FR", "LABEL SP"):
     for name, iso3 in zip(standardize(spine[col]), spine["ISO3 CODE"]):
         NAME_TO_ISO3.setdefault(name, iso3)
 
-# %% ---------------------------------------------------------------
 # Propose mappings per source system
-# ------------------------------------------------------------------
 def propose(source_key: str, source_name: str, name_clean: str, code: str | None):
     """Return (iso3, method, confidence, candidates). Fuzzy only PROPOSES."""
     if code and code in SPINE_ISO3:
@@ -101,9 +96,7 @@ crosswalk = pd.DataFrame(rows, columns=[
 ])
 print(crosswalk.groupby(["source_system", "status"]).size())
 
-# %% ---------------------------------------------------------------
 # Analyst review decisions (recorded, justified, reproducible)
-# ------------------------------------------------------------------
 # Every pending_review row below was manually verified against the spine and
 # authoritative sources on 2026-07-13. Fuzzy's own suggestion was WRONG for
 # the first three -- the reason fuzzy output is never trusted unreviewed.
@@ -140,9 +133,7 @@ for (sys_, key), (iso3, note) in REVIEW_DECISIONS.items():
         iso3, "approved" if iso3 else "excluded", note, "manual_review",
     ]
 
-# %% ---------------------------------------------------------------
 # Validate & write the artifact
-# ------------------------------------------------------------------
 pending = crosswalk[crosswalk["status"] == "pending_review"]
 assert pending.empty, f"Unreviewed mappings remain:\n{pending}"
 approved = crosswalk[crosswalk["status"] == "approved"]

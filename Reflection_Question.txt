@@ -1,0 +1,156 @@
+================================================================================
+NIUM CASE STUDY - REFLECTION QUESTIONS
+Coffee Consumption Around the World
+================================================================================
+
+A short, honest walk-through of how I approached this project and why I made the
+choices I did. I have kept it grounded in the actual code and execution logic so
+it is easy to trace back to the files in the repository.
+
+
+--------------------------------------------------------------------------------
+1. WALK US THROUGH YOUR KEY DESIGN CHOICES
+--------------------------------------------------------------------------------
+
+The whole project follows an ELT flow: Extract + Load the data with Python, then
+Transform it with SQL inside PostgreSQL. I chose this because SQL is the natural
+place to build analytical tables, and it keeps the heavy joins and calculations
+close to the data.
+
+The choices I am most deliberate about:
+
+(a) Solving the country-matching problem with a reviewed "crosswalk" instead of
+    fuzzy matching at runtime.
+    The three datasets name countries differently (e.g. USDA "Congo (Kinshasa)"
+    vs ISO "COD"). My first instinct was to just fuzzy-match them, but fuzzy
+    matching is risky - it can silently pick the wrong country and you would
+    never notice. So I split it into two stages:
+      - build_crosswalk.py runs ONCE, offline. It uses exact matching first, and
+        only *proposes* fuzzy matches for the leftovers. A human (me) then reviews
+        each proposal and records the decision with a reason.
+      - The result is saved as data/reference/country_crosswalk.csv and committed
+        to the repo, so it is version-controlled and auditable.
+      - clean_and_merge.py (the pipeline that runs every time) then does ONLY
+        exact, deterministic joins through that approved crosswalk. It never
+        guesses. If it sees a country it has never been told about, it sends it to
+        data/logs/unmapped_countries.csv instead of silently dropping or mislabeling
+        it.
+    In QA terms: I made the risky step reproducible and reviewable, and I built a
+    "safety net" (the quarantine log) so bad data is visible instead of hidden.
+
+(b) Using ISO-3 country codes as the single common key.
+    Every source is translated to one standard (ISO-3) so the final join is
+    unambiguous - one country, one code.
+
+(c) Building the analytical layer as SQL views (sql/transformations.sql).
+    I used CREATE OR REPLACE VIEW for the star schema (dim_location, dim_date,
+    fct_coffee_metrics) and the final vw_market_analysis view. Views mean the
+    script is safe to re-run, always reflects the latest data, and does not
+    duplicate storage. At this data size that is plenty; if it grew I would switch
+    to materialised views.
+
+(d) Recomputing the key numbers inside the dashboard.
+    The dashboard (dashboard/app.py) recalculates per-capita, growth and the
+    net-importer flag from the base columns. This means the dashboard shows the
+    same answer whether it reads the live database or the offline CSV snapshot,
+    and it is not at the mercy of one view definition being slightly off.
+
+(e) Giving the market recommendation a transparent, weighted score.
+    For "which 3 markets", I did not just pick the biggest consumers. I built an
+    opportunity score (population scale + recent growth + low per-capita headroom
+    + proven demand) and I show every component in the UI. I also left the naive
+    "biggest by volume" ranking as a toggle, so a reviewer can compare both views
+    and see my reasoning rather than trust a black box.
+
+
+--------------------------------------------------------------------------------
+2. WHAT CHALLENGES DID YOU FACE AND HOW DID YOU OVERCOME THEM?
+--------------------------------------------------------------------------------
+
+(a) Country name and code mismatches (the main challenge).
+    USDA uses its own codes and spellings, the World Bank mixes real countries
+    with regional/income *aggregates* (like "Euro area"), and ISO uses a third
+    system. I overcame this with the reviewed crosswalk described above:
+    aggregates are explicitly EXCLUDED, ambiguous matches were manually corrected
+    (for example, fuzzy matching wanted to map "Congo Kinshasa" to
+    Congo-Brazzaville - I corrected it to COD), and anything unknown is quarantined
+    rather than guessed.
+
+(b) The World Bank file was awkwardly shaped.
+    It had extra metadata header rows at the top, and one column per year (wide
+    format). I skipped the header rows on load and reshaped the year columns into
+    rows (long format) so it joins cleanly on (country, year).
+
+(c) A units trap that could have silently broken every per-capita number.
+    USDA volumes are not in kilograms - they are in "thousands of 60-kg bags". So
+    real per-capita kg = consumption x 1000 x 60 / population. I actually caught a
+    version where this was calculated wrongly (off by a large factor), and I fixed
+    it in one single place so it cannot drift. As a sanity check I verified the
+    output against reality: the USA came out at ~4.2 kg/person/year and China at
+    ~0.25 - numbers that match what you would expect, which gave me confidence the
+    formula was finally right. This is exactly the kind of "does the number make
+    sense?" check I would run as a QA step.
+
+(d) The datasets do not cover the same years.
+    USDA includes near-term projections (through 2025) while population data does
+    not always reach that far. I used a left join so I never lose coffee data, and
+    I allow population to be NULL for those years instead of dropping the row. The
+    dashboard clearly labels 2024-25 as projections.
+
+
+--------------------------------------------------------------------------------
+3. WHAT ASSUMPTIONS DID YOU MAKE?
+--------------------------------------------------------------------------------
+
+- 1 bag = 60 kg for every USDA volume metric (their standard unit).
+- If a country's population is missing for a given year, I keep its coffee numbers
+  and just leave population as NULL, rather than throwing the row away.
+- The ISO-3 code list is the source of truth for what counts as a real country;
+  World Bank regional/income aggregates are not countries and are excluded.
+- 2024 and 2025 USDA figures are projections, not actuals, and are treated/labelled
+  as such.
+- For the USDA data specifically, I join on the standardised (cleaned, uppercased)
+  country NAME, because its own internal codes are proprietary and not reusable
+  across the other sources.
+
+
+--------------------------------------------------------------------------------
+4. IF YOU HAD MORE TIME, WHAT WOULD YOU HAVE DONE DIFFERENTLY?
+--------------------------------------------------------------------------------
+
+- Add orchestration (Airflow or Prefect) so the pipeline -> SQL -> dashboard steps
+  run on a schedule automatically instead of manually.
+- Use dbt for the SQL layer, which would give me built-in data tests (e.g. "no
+  duplicate country-years", "population is never negative"), freshness checks, and
+  auto-generated documentation. Coming from a QA mindset, formalising these checks
+  as automated tests is the upgrade I would prioritise.
+- Add CI (GitHub Actions) to run the whole pipeline against a throwaway database on
+  every change, so a broken crosswalk or a bad transformation is caught before it
+  is merged.
+- Provision the read-only reviewer database role through a script instead of by
+  hand, so access is repeatable and documented.
+
+
+--------------------------------------------------------------------------------
+5. WHAT ADDITIONAL DATA WOULD HAVE STRENGTHENED YOUR INSIGHTS?
+--------------------------------------------------------------------------------
+
+Coffee volume and population alone can tell you where demand is growing, but not
+whether a coffee CHAIN will succeed there. The data I would add:
+
+- GDP / purchasing power per capita - can customers actually afford cafe-priced
+  coffee? (This is the biggest gap. High headroom means little if people cannot pay.)
+- Urbanisation and cafe density - out-of-home coffee culture matters more to a
+  chain than total beans consumed at home.
+- Retail coffee prices - to model margins in each market.
+- Ease-of-doing-business / regulatory data - this would immediately temper a signal
+  like Iran, which scores well on pure demand growth but is hard to enter in
+  practice.
+- Competitor / QSR presence - how crowded is the cafe market already?
+
+Adding these would let the recommendation move from "where is coffee demand
+growing" to "where can ACME realistically win", which is the real business question.
+
+================================================================================
+END OF REFLECTION
+================================================================================

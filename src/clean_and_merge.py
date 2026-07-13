@@ -1,5 +1,4 @@
-# %% [markdown]
-# # clean_and_merge.py -- runtime pipeline (deterministic; NO fuzzy matching)
+# clean_and_merge.py -- runtime pipeline (deterministic; NO fuzzy matching)
 #
 # Architecture:
 #   countries-codes.csv .......... dimension spine (ISO-3 = primary key)
@@ -14,9 +13,7 @@
 # QUARANTINED to data/logs/ and, if STRICT_MODE, the run fails. Nothing is
 # ever guessed at runtime.
 
-# %% ---------------------------------------------------------------
-# Block 1: Imports, config, data loading
-# ------------------------------------------------------------------
+# Imports, config, data loading
 import re
 import sys
 from pathlib import Path
@@ -29,8 +26,7 @@ LOGS, STAGED = ROOT / "data/logs", ROOT / "data/staged"
 LOGS.mkdir(parents=True, exist_ok=True)
 STAGED.mkdir(parents=True, exist_ok=True)
 
-# Fail the run on unknown identifiers (True for scheduled/CI runs;
-# set False when exploring interactively).
+# Fail the run on unknown identifiers rather than silently dropping them.
 STRICT_MODE = True
 
 df_coffee = pd.read_csv(RAW / "psd_coffee.csv")
@@ -44,9 +40,7 @@ crosswalk = pd.read_csv(REF / "country_crosswalk.csv")
 print(f"coffee: {df_coffee.shape} | pop: {df_pop.shape} | "
       f"codes: {df_codes.shape} | crosswalk: {crosswalk.shape}")
 
-# %% ---------------------------------------------------------------
-# Block 2: Standardization
-# ------------------------------------------------------------------
+# Standardization
 def standardize(series: pd.Series) -> pd.Series:
     """Uppercase, strip, remove special chars, collapse whitespace.
     MUST stay byte-identical to build_crosswalk.py's version -- the PSD
@@ -70,9 +64,7 @@ assert not approved.duplicated(["source_system", "source_key"]).any(), \
 assert approved["iso3"].isin(spine_iso3).all(), \
     "Crosswalk references ISO3 codes missing from the spine"
 
-# %% ---------------------------------------------------------------
-# Block 3: Deterministic resolution via the crosswalk
-# ------------------------------------------------------------------
+# Deterministic resolution via the crosswalk
 def resolve(df: pd.DataFrame, source_system: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Left-join the crosswalk; split into (resolved, quarantined).
     Excluded keys (aggregates etc.) are dropped silently by design --
@@ -98,9 +90,7 @@ coffee_ok, coffee_q = resolve(df_coffee, "usda_psd")
 print(f"WB resolved: {pop_ok['ISO3'].nunique()} countries | "
       f"PSD resolved: {coffee_ok['ISO3'].nunique()} countries")
 
-# %% ---------------------------------------------------------------
-# Block 4: Quarantine log (+ hard stop in strict mode)
-# ------------------------------------------------------------------
+# Quarantine log (+ hard stop in strict mode)
 quarantine = pd.concat([pop_q, coffee_q], ignore_index=True)
 q_path = LOGS / "unmapped_countries.csv"
 quarantine.to_csv(q_path, index=False)
@@ -112,9 +102,7 @@ if not quarantine.empty:
         sys.exit("STRICT_MODE: unknown country identifiers found. "
                  "Re-run build_crosswalk.py, review, and commit the diff.")
 
-# %% ---------------------------------------------------------------
-# Block 5: Reshape, merge, export to data/staged/
-# ------------------------------------------------------------------
+# Reshape, merge, export to data/staged/
 # Coffee: long attribute rows -> one row per ISO3 x Market_Year.
 coffee_wide = coffee_ok.pivot_table(
     index=["ISO3", "Market_Year"], columns="Attribute_Description",
@@ -154,4 +142,3 @@ merged.to_csv(STAGED / "coffee_population_merged.csv", index=False)
 print(f"staged -> {STAGED}")
 print(f"coffee_psd_clean: {coffee_wide.shape} | population_long: {pop_long.shape} | "
       f"merged: {merged.shape} | population coverage: {merged['POPULATION'].notna().mean():.1%}")
-merged.head()
